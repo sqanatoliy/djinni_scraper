@@ -22,11 +22,12 @@ class DefTechDouSpider(DouSpider):
     # link validation and is never a second discovery surface.
     allowed_domains = ["deftech.dou.ua", "jobs.dou.ua"]
 
-    def __init__(self, profile: str, **kwargs: Any):
+    def __init__(self, profile: str, detail_cache=None, **kwargs: Any):
         scrapy.Spider.__init__(self, **kwargs)
         if kwargs:
             conflicting_args = ", ".join(sorted(kwargs))
             raise ValueError(f"DefTech profile mode cannot be combined with ad-hoc arguments: {conflicting_args}")
+        self.detail_cache = detail_cache
         self.search_profile: DefTechSearchProfile = get_deftech_search_profile(profile)
         self.discovery_profile = self.search_profile.slug
         self.notification_route = self.search_profile.notification_route
@@ -89,7 +90,7 @@ class DefTechDouSpider(DouSpider):
                 fallback_url = self._regular_dou_fallback_url(listing_item["url"])
                 self.logger.info("deftech-stale-detail-fallback url=%s", fallback_url)
                 return scrapy.Request(
-                    fallback_url,
+                    fallback_url.rstrip("/") + "/",
                     callback=self.parse_detail,
                     cb_kwargs={"listing_item": listing_item},
                     errback=self.errback_detail,

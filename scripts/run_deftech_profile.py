@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import logging
 import os
 import sys
 from dataclasses import asdict
@@ -15,37 +14,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from scrapy.crawler import CrawlerProcess
-from scrapy.utils.project import get_project_settings
-
 from djinni_scraper.deftech_profiles import list_deftech_search_profiles
 from djinni_scraper.spiders.deftech_dou import DefTechDouSpider
-from scripts.run_dou_profile import DouProfileOutcome, ExitCode, outcome_from_stats, write_github_outputs
+from scripts.run_dou_profile import DouProfileOutcome, ExitCode, outcome_from_stats, write_github_outputs, run_surface
 
 
 def run_profile(profile: str) -> DouProfileOutcome:
-    """Runs one DefTech crawler and returns its machine-readable terminal outcome."""
-    process = CrawlerProcess(get_project_settings())
-    crawler = process.create_crawler(DefTechDouSpider)
-    try:
-        process.crawl(crawler, profile=profile)
-        process.start(stop_after_crawl=True)
-    except BaseException:  # pragma: no cover - integration boundary
-        logging.getLogger(__name__).exception("DefTech profile runner failed before crawl completion")
-        stats = dict(crawler.stats.get_stats())
-        stats["deftech/infrastructure_failure"] = "runner_exception"
-        return outcome_from_stats(
-            profile,
-            stats,
-            stats_prefix="deftech",
-            source="deftech",
-        )
-    return outcome_from_stats(
-        profile,
-        crawler.stats.get_stats(),
-        stats_prefix="deftech",
-        source="deftech",
-    )
+    return run_surface(profile, DefTechDouSpider, "deftech")
 
 
 def parse_args() -> argparse.Namespace:

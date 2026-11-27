@@ -108,6 +108,7 @@ def test_runner_outputs_are_machine_readable_and_include_dou_xhr_terminal_state(
         "items_persisted": "2",
         "detail_requests": "2",
         "detail_completed": "2",
+        "cache_hits": "0",
         "state_mutated": "true",
     }
 

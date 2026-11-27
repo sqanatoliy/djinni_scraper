@@ -66,11 +66,12 @@ class DouSpider(scrapy.Spider):
         },
     }
 
-    def __init__(self, profile: str, **kwargs: Any):
+    def __init__(self, profile: str, detail_cache=None, **kwargs: Any):
         super().__init__(**kwargs)
         if kwargs:
             conflicting_args = ", ".join(sorted(kwargs))
             raise ValueError(f"DOU profile mode cannot be combined with ad-hoc arguments: {conflicting_args}")
+        self.detail_cache = detail_cache
         self.search_profile: DouSearchProfile = get_dou_search_profile(profile)
         self.discovery_profile = self.search_profile.slug
         self.notification_route = self.search_profile.notification_route
@@ -202,33 +203,38 @@ class DouSpider(scrapy.Spider):
             if (href := link.css("::attr(href)").get())
         ]
         category = breadcrumbs[1]["text"] if len(breadcrumbs) > 1 and breadcrumbs[1]["text"] else None
+        detail = {
+            "source_vacancy_id": dou_vacancy_id_from_url(canonical_url),
+            "canonical_url": canonical_url,
+            "detail_title": title,
+            "company": _text(response.css(DouSelectors.DETAIL_COMPANY).get()) or listing_item.get("company"),
+            "company_url": _absolute_url(response, response.css(DouSelectors.DETAIL_COMPANY_URL).get()),
+            "detail_date_text": _text(response.css(DouSelectors.DETAIL_DATE).get()),
+            "detail_salary_text": _text(response.css(DouSelectors.DETAIL_SALARY).get()),
+            "detail_locations_text": _text(response.css(DouSelectors.DETAIL_LOCATIONS).get()),
+            "detail_description_html": description_html,
+            "detail_category": category,
+            "detail_filter_links": breadcrumbs,
+        }
+        enriched_item = self._enrich_detail(listing_item, detail, surface_url)
+        if self.detail_cache is not None:
+            self.detail_cache.remember(listing_item, detail)
+        self._increment_run_stat("dou/detail_completed")
+        yield enriched_item
+
+    def _enrich_detail(self, listing_item, detail, surface_url):
+        if detail.get("source_vacancy_id") != listing_item.get("source_vacancy_id"):
+            self._fail("detail_identity_mismatch", "Detail identity differs from listing")
         enriched_item = DouScraperItem(listing_item)
-        enriched_item.update(
-            {
-                "source_vacancy_id": dou_vacancy_id_from_url(canonical_url),
-                "canonical_url": canonical_url,
-                "detail_title": title,
-                "company": _text(response.css(DouSelectors.DETAIL_COMPANY).get()) or listing_item.get("company"),
-                "company_url": _absolute_url(response, response.css(DouSelectors.DETAIL_COMPANY_URL).get()),
-                "detail_date_text": _text(response.css(DouSelectors.DETAIL_DATE).get()),
-                "detail_salary_text": _text(response.css(DouSelectors.DETAIL_SALARY).get()),
-                "detail_locations_text": _text(response.css(DouSelectors.DETAIL_LOCATIONS).get()),
-                "detail_description_html": description_html,
-                "detail_category": category,
-                "detail_filter_links": breadcrumbs,
-                "raw_dou_metadata": self._detail_source_metadata(
-                    canonical_url=canonical_url,
-                    surface_url=surface_url,
-                ),
-                "canonical_snapshot_complete": True,
-            }
-        )
+        enriched_item.update(detail)
+        enriched_item["raw_dou_metadata"] = self._detail_source_metadata(
+            canonical_url=detail["canonical_url"], surface_url=surface_url)
+        enriched_item["canonical_snapshot_complete"] = True
         try:
             enriched_item["canonical_vacancy"] = normalize_dou_vacancy(enriched_item)
         except ValueError as error:
             self._fail("detail_normalization_failed", f"DOU detail normalization failed: {error}")
-        self._increment_run_stat("dou/detail_completed")
-        yield enriched_item
+        return enriched_item
 
     def _canonical_url_for_detail(
         self,
@@ -314,9 +320,14 @@ class DouSpider(scrapy.Spider):
         )
 
     def _detail_request(self, listing_item: DouScraperItem) -> scrapy.Request:
+        if self.detail_cache is not None:
+            detail = self.detail_cache.lookup(listing_item)
+            if detail is not None:
+                self._increment_run_stat("dou/cache_hits")
+                return self._enrich_detail(listing_item, detail, listing_item["url"])
         self._increment_run_stat("dou/detail_requests")
         return scrapy.Request(
-            listing_item["url"],
+            listing_item["url"].rstrip("/") + "/",
             callback=self.parse_detail,
             cb_kwargs={"listing_item": listing_item},
             errback=self.errback_detail,

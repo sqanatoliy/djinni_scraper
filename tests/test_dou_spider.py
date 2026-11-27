@@ -86,7 +86,7 @@ def test_start_request_and_listing_cards_are_plain_http_and_scoped_to_the_vacanc
     assert spider.custom_settings["DOWNLOAD_HANDLERS"]["https"].endswith("HTTP11DownloadHandler")
     assert "playwright" not in start_request.meta
     assert len(details) == 20
-    assert details[0].url == "https://jobs.dou.ua/companies/acme/vacancies/100001"
+    assert details[0].url == "https://jobs.dou.ua/companies/acme/vacancies/100001/"
     assert details[0].cb_kwargs["listing_item"]["title"] == "Junior Data Engineer"
     assert details[0].cb_kwargs["listing_item"]["company"] == "Acme"
     assert details[0].cb_kwargs["listing_item"]["listing_date_text"] == "13 жовтня 2026"
@@ -211,7 +211,7 @@ def test_first_job_profile_uses_its_public_terminal_listing_contract_without_xhr
 
     assert len(details) == 2
     assert all(not isinstance(output, FormRequest) for output in outputs)
-    assert details[0].url == "https://jobs.dou.ua/companies/acme/vacancies/200001"
+    assert details[0].url == "https://jobs.dou.ua/companies/acme/vacancies/200001/"
     assert details[0].cb_kwargs["listing_item"]["listing_description"] == "First-job preview 1"
     assert details[0].cb_kwargs["listing_item"]["listing_category"] is None
     assert spider.crawler.stats.values["dou/listing_job_cards"] == 2

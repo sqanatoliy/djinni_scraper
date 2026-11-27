@@ -61,7 +61,7 @@ def test_listing_is_plain_http_scoped_to_the_main_container_and_uses_the_live_fi
     assert spider.custom_settings["DOWNLOAD_HANDLERS"]["https"].endswith("HTTP11DownloadHandler")
     assert "playwright" not in start_request.meta
     assert len(details) == 7
-    assert details[0].url == DETAIL_URL.rstrip("/")
+    assert details[0].url == DETAIL_URL
     assert details[0].cb_kwargs["listing_item"]["title"] == "Senior Data Engineer"
     assert details[0].cb_kwargs["listing_item"]["company"] == "Acme"
     assert details[0].cb_kwargs["listing_item"]["listing_date_text"] == "30 жовтня"
@@ -188,7 +188,7 @@ def test_stale_deftech_slug_uses_one_regular_dou_recovery_request_but_keeps_deft
         )
     )[0]
 
-    assert fallback.url == "https://jobs.dou.ua/companies/acme/vacancies/374909"
+    assert fallback.url == "https://jobs.dou.ua/companies/acme/vacancies/374909/"
     assert fallback.cb_kwargs["listing_item"] is listing_item
     assert item["canonical_vacancy"].raw_source_metadata["source"]["surface_url"] == DETAIL_URL.rstrip("/")
 

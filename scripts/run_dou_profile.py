@@ -21,6 +21,7 @@ from scrapy.crawler import CrawlerProcess
 from scrapy.utils.project import get_project_settings
 
 from djinni_scraper.dou_profiles import list_dou_search_profiles
+from djinni_scraper.persistence.detail_cache import DetailCache
 from djinni_scraper.persistence.sqlite import PERSISTENCE_STATE_MUTATED_STAT
 from djinni_scraper.spiders.dou import DouSpider
 
@@ -47,6 +48,7 @@ class DouProfileOutcome:
     items_persisted: int
     detail_requests: int
     detail_completed: int
+    cache_hits: int
     state_mutated: bool
 
     def github_outputs(self) -> dict[str, str]:
@@ -64,6 +66,7 @@ class DouProfileOutcome:
             "items_persisted": str(self.items_persisted),
             "detail_requests": str(self.detail_requests),
             "detail_completed": str(self.detail_completed),
+            "cache_hits": str(self.cache_hits),
             "state_mutated": str(self.state_mutated).lower(),
         }
 
@@ -87,6 +90,7 @@ def outcome_from_stats(
     items_persisted = int(stats.get("item_scraped_count", 0))
     detail_requests = int(stats.get(stat("detail_requests"), 0))
     detail_completed = int(stats.get(stat("detail_completed"), 0))
+    cache_hits = int(stats.get(stat("cache_hits"), 0))
     failure = stats.get(stat("infrastructure_failure"))
     spider_exceptions = any(str(key).startswith("spider_exceptions/") for key in stats)
 
@@ -98,8 +102,10 @@ def outcome_from_stats(
         category, reason = "infrastructure_failure", "search_url_not_requested"
     elif not listing_completed or not xhr_completed:
         category, reason = "infrastructure_failure", "listing_or_xhr_not_completed"
-    elif detail_requests != detail_completed:
+    elif detail_requests != detail_completed or detail_requests + cache_hits != listing_job_cards:
         category, reason = "infrastructure_failure", "detail_processing_incomplete"
+    elif items_persisted != detail_completed + cache_hits or any(str(key).startswith(("item_error_count", "item_dropped_count")) for key in stats):
+        category, reason = "infrastructure_failure", "persistence_incomplete"
     else:
         category, reason = "success", "listing_xhr_and_details_completed"
 
@@ -120,23 +126,33 @@ def outcome_from_stats(
         items_persisted=items_persisted,
         detail_requests=detail_requests,
         detail_completed=detail_completed,
+        cache_hits=cache_hits,
         state_mutated=stats.get(PERSISTENCE_STATE_MUTATED_STAT) is True,
     )
 
 
-def run_profile(profile: str) -> DouProfileOutcome:
-    """Runs one typed DOU crawler and returns a machine-readable terminal outcome."""
-    process = CrawlerProcess(get_project_settings())
-    crawler = process.create_crawler(DouSpider)
+def run_surface(profile, spider_class, source):
+    """Run one public DOU-family surface and publish safe cache."""
+    settings = get_project_settings()
+    process = CrawlerProcess(settings)
+    crawler = process.create_crawler(spider_class)
     try:
-        process.crawl(crawler, profile=profile)
+        cache = DetailCache(settings["VACANCY_DB_PATH"], source)
+        process.crawl(crawler, profile=profile, detail_cache=cache)
         process.start(stop_after_crawl=True)
-    except BaseException:  # pragma: no cover - integration boundary
-        logging.getLogger(__name__).exception("DOU profile runner failed before crawl completion")
         stats = dict(crawler.stats.get_stats())
-        stats["dou/infrastructure_failure"] = "runner_exception"
-        return outcome_from_stats(profile, stats)
-    return outcome_from_stats(profile, crawler.stats.get_stats())
+        outcome = outcome_from_stats(profile, stats, stats_prefix=source, source=source)
+        if outcome.success and cache.publish():
+            stats[PERSISTENCE_STATE_MUTATED_STAT] = True
+    except BaseException:  # pragma: no cover - integration boundary
+        logging.getLogger(__name__).exception("DOU-family profile or cache publication failed")
+        stats = dict(crawler.stats.get_stats() if crawler.stats else {})
+        stats[f"{source}/infrastructure_failure"] = "runner_exception"
+    return outcome_from_stats(profile, stats, stats_prefix=source, source=source)
+
+
+def run_profile(profile: str) -> DouProfileOutcome:
+    return run_surface(profile, DouSpider, "dou")
 
 
 def write_github_outputs(path: str | None, outcome: DouProfileOutcome) -> None:
