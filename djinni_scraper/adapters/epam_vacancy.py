@@ -24,7 +24,8 @@ def names(entries):
 def vacancy_from_job(job, url):
     """Only emit explicit evidence of a suitable role, location and experience."""
     title = job["name"]
-    if not TITLE.search(title) or job.get("is_hidden") is True:
+    if (not TITLE.search(title) or job.get("is_hidden") is True
+            or str(job.get("seniority", "")).casefold() not in {"middle", "senior"}):
         return None
     countries = names(job["country"])
     cities = job.get("city") or []

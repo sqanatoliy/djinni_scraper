@@ -4,6 +4,7 @@ import io
 import json
 import re
 import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 import scrapy
@@ -12,6 +13,7 @@ from scrapy.exceptions import CloseSpider
 from djinni_scraper.adapters.epam_vacancy import BASE, PROFILE, TITLE, vacancy_from_job
 
 SITEMAP = BASE + "/sitemap.xml.gz"
+EXCLUDED_TITLE_LEVEL = re.compile(r"^(?:lead|principal|chief|staff|architect)-")
 DETAIL_PATH = re.compile(r"/en/vacancy/([a-z0-9-]+)-blt[a-z0-9]+_en")
 
 
@@ -24,10 +26,14 @@ class EpamSpider(scrapy.Spider):
                        "DOWNLOAD_MAXSIZE": 10_000_000, "USER_AGENT": "djinni_scraper",
                        "DOWNLOAD_HANDLERS": {"https": "scrapy.core.downloader.handlers.http11.HTTP11DownloadHandler"}}
 
-    def __init__(self, profile=PROFILE, **kwargs):
+    def __init__(self, profile=PROFILE, cache=None, **kwargs):
         super().__init__(**kwargs)
         if profile != PROFILE:
             raise ValueError(f"Unknown EPAM profile: {profile}")
+        self.cache = cache or {}
+        self.candidates = {}
+        self.checked = set()
+        self.started_at = datetime.now(timezone.utc)
 
     async def start(self):
         self.crawler.stats.set_value("epam/search_requested", True)
@@ -43,30 +49,47 @@ class EpamSpider(scrapy.Spider):
         root = ET.fromstring(body)
         if root.tag != "{http://www.sitemaps.org/schemas/sitemap/0.9}urlset":
             raise CloseSpider("epam_invalid_sitemap")
-        urls = set()
+        urls = {}
         vacancy_count = 0
-        for loc in root.findall(".//{http://www.sitemaps.org/schemas/sitemap/0.9}loc"):
-            url = loc.text or ""
+        namespace = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
+        for entry in root.findall(f"{namespace}url"):
+            url = entry.findtext(f"{namespace}loc") or ""
             parts = urlsplit(url)
             match = DETAIL_PATH.fullmatch(parts.path)
             if parts.scheme != "https" or parts.netloc != "careers.epam.com" or parts.query or parts.fragment or not match:
                 continue
             vacancy_count += 1
-            if TITLE.search(match.group(1).replace("-", " ")):
-                urls.add(url)
+            slug = match.group(1)
+            if not TITLE.search(slug.replace("-", " ")):
+                continue
+            if EXCLUDED_TITLE_LEVEL.match(slug) and not re.search(r"(?:^|-)(?:senior|middle)(?:-|$)", slug):
+                continue
+            marker = entry.findtext(f"{namespace}lastmod")
+            if not marker or len(marker) > 64:
+                marker = None
+            if url in urls and urls[url] != marker:
+                marker = None
+            urls[url] = marker
         if not vacancy_count:
             raise CloseSpider("epam_no_vacancy_urls")
+        self.candidates = urls
+        requests = [url for url, marker in sorted(urls.items())
+                    if url not in self.cache or not self.cache[url].fresh(marker, self.started_at)]
         self.crawler.stats.set_value("epam/listing_completed", True)
-        self.crawler.stats.set_value("epam/detail_requests", len(urls))
-        for url in sorted(urls):
-            yield scrapy.Request(url, callback=self.parse_detail, errback=self.errback)
+        self.crawler.stats.set_value("epam/candidate_count", len(urls))
+        self.crawler.stats.set_value("epam/cache_hits", len(urls) - len(requests))
+        self.crawler.stats.set_value("epam/detail_requests", len(requests))
+        for url in requests:
+            yield scrapy.Request(url, callback=self.parse_detail, errback=self.errback,
+                                 cb_kwargs={"candidate_url": url})
 
-    def parse_detail(self, response):
+    def parse_detail(self, response, candidate_url=None):
         payload = json.loads(response.css("script#__NEXT_DATA__::text").get())
         if payload["page"] != "/vacancy/[jobId]":
             raise ValueError("Unexpected EPAM page type")
         job = payload["props"]["pageProps"]["job"]
         vacancy = vacancy_from_job(job, response.url)
+        self.checked.add(candidate_url or response.url)
         self.crawler.stats.inc_value("epam/detail_completed")
         if vacancy is not None:
             self.crawler.stats.inc_value("epam/matches")

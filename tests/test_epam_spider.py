@@ -101,3 +101,10 @@ def test_ukrainian_seo_url_does_not_change_english_sitemap_identity():
     job["seo"]["url"] = "/ua/vacancy/data-engineer-bltwrong_en"
     with pytest.raises(ValueError):
         vacancy_from_job(job, URL)
+
+
+@pytest.mark.parametrize("seniority,expected", [("Middle", True), ("Senior", True), ("Lead", False), ("Junior", False), (None, False)])
+def test_structured_seniority(seniority, expected):
+    job = deepcopy(JOB)
+    job["seniority"] = seniority
+    assert (vacancy_from_job(job, URL) is not None) is expected
