@@ -195,3 +195,20 @@ def test_workflow_keeps_single_writer_concurrency_and_never_commits_sqlite_state
     assert "git add" not in workflow
     assert "git commit" not in workflow
     assert "git push" not in workflow
+
+
+def test_epam_profile_participates_in_shared_state_and_failure_policy():
+    workflow = _workflow()
+    step = _step_block(workflow, "Run EPAM scraper for Data Engineer")
+    assert "python scripts/run_epam_profile.py --profile epam-data-engineer" in step
+    assert "DB_PATH: ./runtime/vacancies.db" in step
+    assert "TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}" in step
+    assert "DJINNI_PASSWORD" not in step
+    assert workflow.index("Run DefTech scraper") < workflow.index("Run EPAM scraper") < workflow.index("Validate canonical SQLite state")
+    decision = _step_block(workflow, "Decide whether canonical SQLite state may be persisted")
+    assert "steps.crawl-epam-data-engineer.outputs.success" in decision
+    assert '"$EPAM_DATA_ENGINEER_SUCCESS"' in decision
+    assert "steps.crawl-epam-data-engineer.outputs.state_mutated" in decision
+    assert '"$EPAM_DATA_ENGINEER_MUTATED"' in decision
+    enforce = _step_block(workflow, "Fail workflow for unsuccessful scraper profiles")
+    assert '"epam-data-engineer:$EPAM_DATA_ENGINEER_SUCCESS"' in enforce

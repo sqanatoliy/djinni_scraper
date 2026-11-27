@@ -111,8 +111,16 @@ Routes `main` і `alternate` отримують credentials лише з environm
 s3://$R2_BUCKET_NAME/production/vacancies.db
 ```
 
-Hourly workflow `Run Job Scrapers Hourly` виконує `restore → Djinni profiles → six DOU profiles → DefTech Data Engineer → validate → persist` в одному job та з одним local SQLite file. Він відновлює object у temporary file, перевіряє SQLite перед використанням, а після profiles перевіряє `quick_check`, `foreign_key_check`, schema version 5 і required tables перед upload. Якщо object відсутній, це explicit first-run bootstrap; інші R2 failures зупиняють workflow, не створюючи fresh DB. GitHub Actions cache більше не використовується для application DB state; failure будь-якого profile робить workflow failed, хоча валідний partial DB може бути safely uploaded за чинною mutation policy.
+Hourly workflow `Run Job Scrapers Hourly` виконує `restore → Djinni profiles → six DOU profiles → DefTech Data Engineer → EPAM Data Engineer → validate → persist` в одному job та з одним local SQLite file. Він відновлює object у temporary file, перевіряє SQLite перед використанням, а після profiles перевіряє `quick_check`, `foreign_key_check`, schema version 5 і required tables перед upload. Якщо object відсутній, це explicit first-run bootstrap; інші R2 failures зупиняють workflow, не створюючи fresh DB. GitHub Actions cache більше не використовується для application DB state; failure будь-якого profile робить workflow failed, хоча валідний partial DB може бути safely uploaded за чинною mutation policy.
 
 Для workflow потрібні лише names secrets: `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT_URL`, `R2_BUCKET_NAME`. Значення не зберігаються в repository або документації.
 
 `runtime/`, `state.json`, `.env`, SQLite backups, Python caches і `.DS_Store` не комітяться.
+
+### EPAM Data Engineer
+
+```bash
+python scripts/run_epam_profile.py --profile epam-data-engineer
+```
+
+EPAM використовує звичайний Scrapy HTTP: офіційний sitemap і публічні SSR detail pages, з дотриманням robots.txt. Профіль фільтрує Data Engineer / Data Software Engineer / Data Platform Engineer / Data Integration Engineer, remote з України або office/hybrid у Львові, з явно вказаним мінімальним досвідом до 3 років включно. Вакансії без числової вимоги або з обов'язковою вимогою понад 3 роки пропускаються. Canonical source — `epam`, ID — UID вакансії; Telegram route — `main`. Виконується послідовно у загальному workflow після DefTech; окремі credentials та база даних не потрібні.
