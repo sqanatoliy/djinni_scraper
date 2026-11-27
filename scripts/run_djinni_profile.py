@@ -28,6 +28,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from scrapy.crawler import CrawlerProcess
 from scrapy.utils.project import get_project_settings
 
+from djinni_scraper.persistence.detail_cache import DetailCache
 from djinni_scraper.persistence.sqlite import PERSISTENCE_STATE_MUTATED_STAT
 from djinni_scraper.search_profiles import get_search_profile
 from djinni_scraper.spiders.djinni import DjinniSpider
@@ -52,6 +53,9 @@ class ProfileOutcome:
     listing_pages: int
     listing_job_cards: int
     items_persisted: int
+    detail_requests: int
+    detail_completed: int
+    cache_hits: int
     state_mutated: bool
 
     def github_outputs(self) -> dict[str, str]:
@@ -66,6 +70,9 @@ class ProfileOutcome:
             "listing_pages": str(self.listing_pages),
             "listing_job_cards": str(self.listing_job_cards),
             "items_persisted": str(self.items_persisted),
+            "detail_requests": str(self.detail_requests),
+            "detail_completed": str(self.detail_completed),
+            "cache_hits": str(self.cache_hits),
             "state_mutated": str(self.state_mutated).lower(),
         }
 
@@ -79,6 +86,9 @@ def outcome_from_stats(profile: str, stats: Mapping[str, object]) -> ProfileOutc
     listing_job_cards = int(stats.get("djinni/listing_job_cards", 0))
     items_persisted = int(stats.get("item_scraped_count", 0))
     state_mutated = stats.get(PERSISTENCE_STATE_MUTATED_STAT) is True
+    detail_requests = int(stats.get("djinni/detail_requests", 0))
+    detail_completed = int(stats.get("djinni/detail_completed", 0))
+    cache_hits = int(stats.get("djinni/cache_hits", 0))
 
     infrastructure_failure = stats.get("djinni/infrastructure_failure")
     application_failure = stats.get("djinni/application_failure")
@@ -108,6 +118,10 @@ def outcome_from_stats(profile: str, stats: Mapping[str, object]) -> ProfileOutc
         category = "infrastructure_failure"
         reason = "listing_not_completed"
         exit_code = ExitCode.INFRASTRUCTURE_FAILURE
+    elif detail_requests != detail_completed or detail_requests + cache_hits != listing_job_cards:
+        category, reason, exit_code = "infrastructure_failure", "detail_processing_incomplete", ExitCode.INFRASTRUCTURE_FAILURE
+    elif items_persisted != detail_completed + cache_hits or any(str(key).startswith(("item_error_count", "item_dropped_count")) for key in stats):
+        category, reason, exit_code = "infrastructure_failure", "persistence_incomplete", ExitCode.INFRASTRUCTURE_FAILURE
     else:
         category = "success"
         reason = "listing_completed"
@@ -125,23 +139,31 @@ def outcome_from_stats(profile: str, stats: Mapping[str, object]) -> ProfileOutc
         listing_pages=listing_pages,
         listing_job_cards=listing_job_cards,
         items_persisted=items_persisted,
+        detail_requests=detail_requests,
+        detail_completed=detail_completed,
+        cache_hits=cache_hits,
         state_mutated=state_mutated,
     )
 
 
 def run_profile(profile: str) -> ProfileOutcome:
     """Start one crawler and return its explicit outcome after shutdown."""
-    process = CrawlerProcess(get_project_settings())
+    settings = get_project_settings()
+    process = CrawlerProcess(settings)
     crawler = process.create_crawler(DjinniSpider)
     try:
-        process.crawl(crawler, profile=profile)
+        cache = DetailCache(settings["VACANCY_DB_PATH"], "djinni")
+        process.crawl(crawler, profile=profile, detail_cache=cache)
         process.start(stop_after_crawl=True)
+        stats = dict(crawler.stats.get_stats())
+        if outcome_from_stats(profile, stats).success and cache.publish():
+            stats[PERSISTENCE_STATE_MUTATED_STAT] = True
     except BaseException:  # pragma: no cover - integration boundary
         logging.getLogger(__name__).exception("Djinni profile runner failed before crawl completion")
-        stats = dict(crawler.stats.get_stats())
+        stats = dict(crawler.stats.get_stats() if crawler.stats else {})
         stats["djinni/infrastructure_failure"] = "runner_exception"
         return outcome_from_stats(profile, stats)
-    return outcome_from_stats(profile, crawler.stats.get_stats())
+    return outcome_from_stats(profile, stats)
 
 
 def write_github_outputs(path: str | None, outcome: ProfileOutcome) -> None:

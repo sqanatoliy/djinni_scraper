@@ -35,6 +35,8 @@ def test_djinni_runner_uses_shared_persistence_mutation_stat_not_item_count():
         "djinni/listing_completed": True,
         "djinni/listing_pages": 1,
         "djinni/listing_job_cards": 5,
+            "djinni/detail_requests": 5,
+            "djinni/detail_completed": 5,
         "item_scraped_count": 5,
     }
 
@@ -47,6 +49,7 @@ def test_djinni_runner_uses_shared_persistence_mutation_stat_not_item_count():
     assert without_durable_change.state_mutated is False
     assert notification_only_change.items_persisted == 0
     assert notification_only_change.state_mutated is True
+    assert notification_only_change.success is False
 
 
 @pytest.mark.parametrize(
@@ -86,6 +89,8 @@ def test_runner_outputs_include_safe_outcome_markers_and_actual_counts(tmp_path)
             "djinni/listing_completed": True,
             "djinni/listing_pages": 2,
             "djinni/listing_job_cards": 5,
+            "djinni/detail_requests": 5,
+            "djinni/detail_completed": 5,
             "item_scraped_count": 5,
             "persistence/state_mutated": True,
         },
@@ -106,6 +111,9 @@ def test_runner_outputs_include_safe_outcome_markers_and_actual_counts(tmp_path)
         "listing_pages": "2",
         "listing_job_cards": "5",
         "items_persisted": "5",
+        "detail_requests": "5",
+        "detail_completed": "5",
+        "cache_hits": "0",
         "state_mutated": "true",
     }
 

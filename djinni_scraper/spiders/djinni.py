@@ -66,9 +66,10 @@ class DjinniSpider(scrapy.Spider):
     name = "djinni"
     allowed_domains = ["djinni.co"]
 
-    def __init__(self, profile=None, **kwargs):
+    def __init__(self, profile=None, detail_cache=None, **kwargs):
         super().__init__(**kwargs)
 
+        self.detail_cache = detail_cache
         self.search_profile: SearchProfile | None = None
         self.notification_route: str | None = None
         if profile is not None:
@@ -591,6 +592,12 @@ class DjinniSpider(scrapy.Spider):
 
     def _detail_request(self, listing_item):
         """Requests public vacancy details without Playwright and retains listing context."""
+        if self.detail_cache is not None:
+            detail = self.detail_cache.lookup(listing_item)
+            if detail is not None:
+                self._set_run_stat("djinni/cache_hits", self._run_stat_value("djinni/cache_hits") + 1)
+                return self._enrich_detail(listing_item, detail)
+        self._set_run_stat("djinni/detail_requests", self._run_stat_value("djinni/detail_requests") + 1)
         return scrapy.Request(
             url=listing_item["url"],
             callback=self.parse_job_detail,
@@ -600,7 +607,35 @@ class DjinniSpider(scrapy.Spider):
 
     def parse_job_detail(self, response, listing_item):
         """Enriches one listing item with optional public Djinni detail metadata."""
+        self._record_detail_redirect(response)
         detail_metadata = parse_detail_metadata(response, logger=self.logger)
+        enriched_item = self._enrich_detail(listing_item, detail_metadata)
+        if self.detail_cache is not None and enriched_item.get("canonical_snapshot_complete") and enriched_item.get("canonical_vacancy") is not None:
+            self.detail_cache.remember(listing_item, detail_metadata)
+        self._set_run_stat("djinni/detail_completed", self._run_stat_value("djinni/detail_completed") + 1)
+        yield enriched_item
+
+    def _record_detail_redirect(self, response):
+        if response.request is None:
+            return
+        redirects = response.meta.get("redirect_urls", [])
+        if not redirects:
+            return
+        initial, final = urlsplit(redirects[0]), urlsplit(response.url)
+        if initial.netloc != final.netloc:
+            kind = "host_changed"
+        elif initial.path.rstrip("/") != final.path.rstrip("/"):
+            kind = "path_changed"
+        elif initial.path != final.path:
+            kind = "trailing_slash"
+        elif initial.query != final.query:
+            kind = "query_changed"
+        else:
+            kind = "same_path"
+        key = f"djinni/detail_redirect/{kind}"
+        self._set_run_stat(key, self._run_stat_value(key) + 1)
+
+    def _enrich_detail(self, listing_item, detail_metadata):
         enriched_item = DjinniScraperItem(listing_item)
         enriched_item.update(detail_metadata)
         # A missing JobPosting leaves only listing-level fallback fields.  It is
@@ -615,9 +650,10 @@ class DjinniSpider(scrapy.Spider):
             )
         except ValueError as error:
             self.logger.error("Djinni canonical vacancy normalization failed for %s: %s", response.url, error)
-        yield enriched_item
+        return enriched_item
 
     def errback_detail_request(self, failure):
+        self._record_infrastructure_failure("detail_request_failed")
         self.logger.error("Djinni vacancy detail request failed: %s", failure.getErrorMessage())
 
     def _log_detail_mismatches(self, listing_item, detail_metadata):

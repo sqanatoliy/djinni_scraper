@@ -147,3 +147,10 @@ surface/canonical link, тому DOU та DefTech не перепризнача�
 
 DOU/DefTech HTTP-запити використовують кінцевий slash, а canonical URL та
 numeric ID залишаються незмінними.
+
+
+Djinni також використовує цей індекс, але лише для завершеного detail
+snapshot з валідним JobPosting JSON-LD; listing авторизація, browser session
+і pagination залишаються незмінними. Профільний runner відхиляє неповну
+обробку detail або persistence. Перенаправлення detail вимірюються окремо;
+transport/auth behavior поки не змінено.
