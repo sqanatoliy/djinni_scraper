@@ -59,8 +59,26 @@ export async function dispatchGitHubWorkflow(
   });
 }
 
+const kyivHour = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Kyiv",
+  hour: "2-digit",
+  hourCycle: "h23",
+});
+
+export function isDispatchWindow(scheduledTime) {
+  if (!Number.isFinite(scheduledTime)) {
+    throw new Error("Missing or invalid scheduledTime");
+  }
+  const hour = Number(kyivHour.format(new Date(scheduledTime)));
+  return hour >= 7 && hour <= 23;
+}
+
 export default {
-  async scheduled(_controller, env) {
+  async scheduled(controller, env) {
+    if (!isDispatchWindow(controller.scheduledTime)) {
+      console.log("Skipping GitHub workflow dispatch outside Kyiv daytime window");
+      return;
+    }
     await dispatchGitHubWorkflow(env);
   },
 };

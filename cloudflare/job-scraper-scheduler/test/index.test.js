@@ -4,6 +4,7 @@ import test from "node:test";
 import worker, {
   dispatchGitHubWorkflow,
   getWorkflowDispatchUrl,
+  isDispatchWindow,
   validateEnvironment,
 } from "../src/index.js";
 
@@ -104,7 +105,7 @@ test("scheduled handler invokes the shared dispatch routine", async () => {
   globalThis.fetch = successfulFetch(calls);
 
   try {
-    await worker.scheduled({}, environment);
+    await worker.scheduled({ scheduledTime: Date.parse("2026-11-27T05:37:00Z") }, environment);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -114,4 +115,35 @@ test("scheduled handler invokes the shared dispatch routine", async () => {
 
 test("does not expose an HTTP fetch handler", () => {
   assert.equal(worker.fetch, undefined);
+});
+
+for (const [instant, expected] of [
+  ["2026-11-27T04:37:00Z", false],
+  ["2026-11-27T05:37:00Z", true],
+  ["2026-11-27T21:37:00Z", true],
+  ["2026-11-27T22:37:00Z", false],
+  ["2026-07-01T03:37:00Z", false],
+  ["2026-07-01T04:37:00Z", true],
+  ["2026-07-01T20:37:00Z", true],
+  ["2026-07-01T21:37:00Z", false],
+]) {
+  test(`Kyiv scheduled window: ${instant} => ${expected}`, () => {
+    assert.equal(isDispatchWindow(Date.parse(instant)), expected);
+  });
+}
+
+test("scheduled handler does not dispatch during Kyiv night", async () => {
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = successfulFetch(calls);
+  try {
+    await worker.scheduled({ scheduledTime: Date.parse("2026-11-27T22:37:00Z") }, environment);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(calls.length, 0);
+});
+
+test("missing schedule timestamp fails closed", () => {
+  assert.throws(() => isDispatchWindow(undefined), /invalid scheduledTime/);
 });

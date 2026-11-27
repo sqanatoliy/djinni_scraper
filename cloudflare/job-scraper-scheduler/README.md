@@ -6,8 +6,12 @@ It does not expose a `fetch()` handler or any other public trigger.
 
 ## Schedule
 
-The Cloudflare Cron Trigger is `37 * * * *` in UTC, which runs once per hour
-at minute 37.
+The Cloudflare Cron Trigger is `37 4-21 * * *` in UTC. The Worker
+uses `controller.scheduledTime` and the IANA timezone `Europe/Kyiv` to
+dispatch only at 07:37 through 23:37 local time inclusive (17 runs per day).
+The guard handles summer and winter time automatically. UTC edge-hour
+invocations outside the local time window are skipped without calling GitHub.
+Manual runs in GitHub Actions remain available at any hour.
 
 ## Configuration
 
