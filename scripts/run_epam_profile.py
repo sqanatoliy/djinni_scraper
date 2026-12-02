@@ -19,6 +19,7 @@ def outcome_from_stats(stats):
     requested = stats.get("epam/detail_requests", 0)
     completed = stats.get("epam/detail_completed", 0)
     matches = stats.get("epam/matches", 0)
+    unavailable = stats.get("epam/detail_unavailable", 0)
     persisted = stats.get("item_scraped_count", 0)
     candidate_count = stats.get("epam/candidate_count", requested)
     cache_hits = stats.get("epam/cache_hits", 0)
@@ -28,12 +29,14 @@ def outcome_from_stats(stats):
         and stats.get("epam/listing_completed") is True
         and candidate_count == cache_hits + requested
         and requested == completed and matches == persisted
+        and 0 <= unavailable <= completed and matches + unavailable <= completed
         and not stats.get("epam/infrastructure_failure")
         and not any(key.startswith(("spider_exceptions/", "item_error_count", "item_dropped_count")) for key in stats)
     )
     return {"profile": PROFILE, "success": success, "state_mutated": stats.get(PERSISTENCE_STATE_MUTATED_STAT) is True,
             "candidate_count": candidate_count, "cache_hits": cache_hits,
-            "detail_requests": requested, "detail_completed": completed, "items_persisted": persisted}
+            "detail_requests": requested, "detail_completed": completed, "detail_unavailable": unavailable,
+            "items_persisted": persisted}
 
 
 def main():

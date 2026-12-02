@@ -7,6 +7,8 @@ from unittest.mock import Mock
 import pytest
 from scrapy.http import HtmlResponse, Request, Response
 from scrapy.exceptions import CloseSpider
+from scrapy.downloadermiddlewares.redirect import RedirectMiddleware
+from scrapy.settings import Settings
 
 from djinni_scraper.adapters.epam_vacancy import vacancy_from_job, PROFILE
 from djinni_scraper.spiders.epam import EpamSpider, SITEMAP
@@ -108,3 +110,56 @@ def test_structured_seniority(seniority, expected):
     job = deepcopy(JOB)
     job["seniority"] = seniority
     assert (vacancy_from_job(job, URL) is not None) is expected
+
+
+@pytest.mark.parametrize("location", ["/en/jobs", "https://careers.epam.com/en/jobs"])
+def test_permanent_redirect_to_jobs_is_unavailable(location):
+    instance = spider()
+    response = Response(URL, status=308, headers={"Location": location})
+    assert list(instance.parse_detail(response, candidate_url=URL)) == []
+    assert instance.checked == {URL}
+    instance.crawler.stats.inc_value.assert_any_call("epam/detail_completed")
+    instance.crawler.stats.inc_value.assert_any_call("epam/detail_unavailable")
+
+
+@pytest.mark.parametrize("location", ["", "/en/jobs?x=1", "/en/login", "https://other.example/en/jobs"])
+def test_other_permanent_redirect_fails_closed(location):
+    instance = spider()
+    response = Response(URL, status=308, headers={"Location": location})
+    with pytest.raises(ValueError, match="Unexpected EPAM permanent redirect"):
+        list(instance.parse_detail(response, candidate_url=URL))
+    assert not instance.checked
+    instance.crawler.stats.inc_value.assert_not_called()
+
+
+def test_jobs_html_without_permanent_redirect_fails_closed():
+    instance = spider()
+    response = HtmlResponse("https://careers.epam.com/en/jobs",
+                            body=b'<script id="__NEXT_DATA__">{"page":"/jobs"}</script>',
+                            encoding="utf-8")
+    with pytest.raises(ValueError, match="Unexpected EPAM page type"):
+        list(instance.parse_detail(response, candidate_url=URL))
+    assert not instance.checked
+
+
+def test_sitemap_detail_requests_handle_308_before_redirect():
+    instance = spider()
+    source = f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>{URL}</loc></url></urlset>'
+    request, = instance.parse(Response(SITEMAP, body=source.encode()))
+    assert request.meta["handle_httpstatus_list"] == [308]
+    middleware = RedirectMiddleware(Settings())
+    middleware.crawler = instance.crawler
+    middleware.crawler.spider = instance
+    response = Response(URL, status=308, headers={"Location": "/en/jobs"}, request=request)
+    assert middleware.process_response(request, response) is response
+
+
+def test_runner_counts_unavailable_without_weakening_coverage():
+    stats = {"finish_reason": "finished", "epam/search_requested": True, "epam/listing_completed": True,
+             "epam/detail_requests": 2, "epam/detail_completed": 2, "epam/detail_unavailable": 1,
+             "epam/matches": 1, "item_scraped_count": 1}
+    assert outcome_from_stats(stats)["success"]
+    assert outcome_from_stats(stats)["detail_unavailable"] == 1
+    assert not outcome_from_stats(stats | {"epam/detail_completed": 1})["success"]
+    assert not outcome_from_stats(stats | {"epam/detail_unavailable": 2})["success"]
+    assert not outcome_from_stats(stats | {"epam/infrastructure_failure": "request_failed"})["success"]

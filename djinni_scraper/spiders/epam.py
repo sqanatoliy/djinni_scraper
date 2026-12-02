@@ -5,7 +5,7 @@ import json
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urljoin
 
 import scrapy
 from scrapy.exceptions import CloseSpider
@@ -81,9 +81,25 @@ class EpamSpider(scrapy.Spider):
         self.crawler.stats.set_value("epam/detail_requests", len(requests))
         for url in requests:
             yield scrapy.Request(url, callback=self.parse_detail, errback=self.errback,
-                                 cb_kwargs={"candidate_url": url})
+                                 cb_kwargs={"candidate_url": url},
+                                 meta={"handle_httpstatus_list": [308]})
 
     def parse_detail(self, response, candidate_url=None):
+        # EPAM permanently redirects unavailable vacancy URLs to its jobs index.
+        # Inspect the original response so distinct vacancies cannot share a
+        # redirected request (and be deduplicated by Scrapy).
+        if response.status == 308:
+            original = candidate_url or response.url
+            location = response.headers.get("Location", b"").decode("ascii")
+            if (original == response.url and original.startswith(BASE + "/")
+                    and DETAIL_PATH.fullmatch(urlsplit(original).path)
+                    and urljoin(original, location) == BASE + "/en/jobs"):
+                self.checked.add(original)
+                self.crawler.stats.inc_value("epam/detail_completed")
+                self.crawler.stats.inc_value("epam/detail_unavailable")
+                self.logger.info("EPAM vacancy unavailable (308 to jobs index): %s", original)
+                return
+            raise ValueError("Unexpected EPAM permanent redirect")
         payload = json.loads(response.css("script#__NEXT_DATA__::text").get())
         if payload["page"] != "/vacancy/[jobId]":
             raise ValueError("Unexpected EPAM page type")
