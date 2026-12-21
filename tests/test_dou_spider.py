@@ -219,6 +219,53 @@ def test_first_job_profile_uses_its_public_terminal_listing_contract_without_xhr
     assert spider.crawler.stats.values["dou/xhr_completed"] is True
 
 
+def test_explicit_empty_dou_listing_finishes_without_xhr():
+    spider = _spider()
+    response = HtmlResponse(
+        url=LISTING_URL,
+        body=("""
+        <div class="b-vacancies-head"><div class="b-inner-page-header">
+          <h1>Немає вакансій  в категорії Data Engineer для початківців</h1>
+        </div></div>
+        <div class="l-items" id="vacancyListId"></div>
+        """).encode(),
+        encoding="utf-8",
+    )
+
+    assert list(spider.parse_listing(response)) == []
+    stats = spider.crawler.stats.values
+    assert stats["dou/listing_pages"] == 1
+    assert stats["dou/listing_job_cards"] == 0
+    assert stats["dou/listing_completed"] is True
+    assert stats["dou/xhr_completed"] is True
+    assert "dou/infrastructure_failure" not in stats
+
+
+@pytest.mark.parametrize(
+    ("heading", "listing"),
+    [
+        ("Data Engineer", '<div id="vacancyListId"></div>'),
+        ("Немає вакансій", ""),
+        ("Немає вакансій", '<div id="vacancyListId"><div>unexpected</div></div>'),
+        ("Немає вакансій", '<div id="vacancyListId"><ul class="lt"></ul><ul class="lt"></ul></div>'),
+    ],
+)
+def test_unverified_empty_or_ambiguous_listing_is_still_a_failure(heading, listing):
+    spider = _spider()
+    response = HtmlResponse(
+        url=LISTING_URL,
+        body=(
+            '<div class="b-vacancies-head"><div class="b-inner-page-header">'
+            f"<h1>{heading}</h1></div></div>{listing}"
+        ).encode(),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(CloseSpider):
+        list(spider.parse_listing(response))
+    assert spider.crawler.stats.values["dou/infrastructure_failure"] == "listing_contract_invalid"
+
+
 def test_missing_listing_container_is_not_silently_treated_as_zero_results():
     spider = _spider()
     response = HtmlResponse(url=LISTING_URL, body=b"<html><body>challenge</body></html>", encoding="utf-8")

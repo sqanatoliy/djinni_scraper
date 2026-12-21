@@ -113,7 +113,14 @@ class DouSpider(scrapy.Spider):
             self._set_run_stat("dou/xhr_completed", True)
             self._set_run_stat("dou/listing_completed", True)
             return
-        cards = self._listing_cards_or_fail(response.css(DouSelectors.LISTING_CONTAINER))
+        container = response.css(DouSelectors.LISTING_CONTAINER)
+        if self._is_explicit_empty_listing(container):
+            self._record_listing_page(0)
+            self.logger.info("%s listing-page explicitly reports no vacancies", self.source_label)
+            self._set_run_stat("dou/xhr_completed", True)
+            self._set_run_stat("dou/listing_completed", True)
+            return
+        cards = self._listing_cards_or_fail(container)
         self._record_listing_page(len(cards))
         self.logger.info("%s listing-page cards=%s", self.source_label, len(cards))
         for card in cards:
@@ -270,6 +277,19 @@ class DouSpider(scrapy.Spider):
 
     def errback_detail(self, failure: Any):
         self._fail("detail_request_failed", f"DOU detail request failed: {failure.getErrorMessage()}")
+
+    @staticmethod
+    def _is_explicit_empty_listing(container: scrapy.selector.unified.SelectorList) -> bool:
+        # DOU's terminal empty page keeps the listing container but omits the
+        # list altogether and puts a no-vacancies heading next to it.
+        if len(container) != 1 or container.xpath("./*") or _text(container.xpath("string(.)").get()):
+            return False
+        headings = container.xpath(
+            "preceding-sibling::div[contains(concat(' ', normalize-space(@class), ' '), ' b-vacancies-head ')]"
+        ).css(".b-inner-page-header h1")
+        return len(headings) == 1 and bool(
+            re.fullmatch(r"Немає вакансій(?: в категорії .+)?", _text(headings.xpath("string(.)").get()) or "")
+        )
 
     def _listing_cards_or_fail(self, container: scrapy.selector.unified.SelectorList):
         if len(container) != 1:
