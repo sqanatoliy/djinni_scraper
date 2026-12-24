@@ -104,6 +104,16 @@ jobs:
       id: crawler-prerequisites
       run: echo "ready=true" >> "$GITHUB_OUTPUT"
 
+    - name: Run LinkedIn email alerts for Data Engineer
+      id: crawl-linkedin-data-engineer-email
+      if: always() && steps.crawler-prerequisites.outputs.ready == 'true'
+      env:
+        DB_PATH: ./runtime/vacancies.db
+        LINKEDIN_GMAIL_OAUTH_JSON: ${{ secrets.LINKEDIN_GMAIL_OAUTH_JSON }}
+        LINKEDIN_GMAIL_EXPECTED_ACCOUNT: ${{ secrets.LINKEDIN_GMAIL_EXPECTED_ACCOUNT }}
+      run: |
+        python scripts/run_linkedin_email.py --scheduled --persist --db "$DB_PATH"
+
     - name: Run Djinni scraper for PYTHON jobs
       id: crawl-python
       if: always() && steps.crawler-prerequisites.outputs.ready == 'true'
@@ -286,6 +296,7 @@ jobs:
         DOU_SUPPORT_REMOTE_0_1_SUCCESS: ${{ steps.crawl-dou-support-remote-0-1.outputs.success }}
         DEFTECH_DATA_ENGINEER_SUCCESS: ${{ steps.crawl-deftech-data-engineer.outputs.success }}
         EPAM_DATA_ENGINEER_SUCCESS: ${{ steps.crawl-epam-data-engineer.outputs.success }}
+        LINKEDIN_DATA_ENGINEER_EMAIL_SUCCESS: ${{ steps.crawl-linkedin-data-engineer-email.outputs.success }}
         DJINNI_PYTHON_MUTATED: ${{ steps.crawl-python.outputs.state_mutated }}
         DJINNI_DATA_ENGINEER_MUTATED: ${{ steps.crawl-data-engineer.outputs.state_mutated }}
         DJINNI_OTHER_MUTATED: ${{ steps.crawl-other.outputs.state_mutated }}
@@ -298,6 +309,7 @@ jobs:
         DOU_SUPPORT_REMOTE_0_1_MUTATED: ${{ steps.crawl-dou-support-remote-0-1.outputs.state_mutated }}
         DEFTECH_DATA_ENGINEER_MUTATED: ${{ steps.crawl-deftech-data-engineer.outputs.state_mutated }}
         EPAM_DATA_ENGINEER_MUTATED: ${{ steps.crawl-epam-data-engineer.outputs.state_mutated }}
+        LINKEDIN_DATA_ENGINEER_EMAIL_MUTATED: ${{ steps.crawl-linkedin-data-engineer-email.outputs.state_mutated }}
       run: |
         set -euo pipefail
         successful_profiles=0
@@ -309,7 +321,7 @@ jobs:
           "$DOU_DATA_ENGINEER_0_1_SUCCESS" "$DOU_DATA_ENGINEER_1_3_SUCCESS" \
           "$DOU_FIRST_JOB_REMOTE_SUCCESS" "$DOU_SUPPORT_REMOTE_0_1_SUCCESS" \
           "$DEFTECH_DATA_ENGINEER_SUCCESS" \
-          "$EPAM_DATA_ENGINEER_SUCCESS"; do
+          "$EPAM_DATA_ENGINEER_SUCCESS" "$LINKEDIN_DATA_ENGINEER_EMAIL_SUCCESS"; do
           if [[ "$outcome" == "true" ]]; then
             successful_profiles=$((successful_profiles + 1))
           fi
@@ -321,7 +333,7 @@ jobs:
           "$DOU_DATA_ENGINEER_0_1_MUTATED" "$DOU_DATA_ENGINEER_1_3_MUTATED" \
           "$DOU_FIRST_JOB_REMOTE_MUTATED" "$DOU_SUPPORT_REMOTE_0_1_MUTATED" \
           "$DEFTECH_DATA_ENGINEER_MUTATED" \
-          "$EPAM_DATA_ENGINEER_MUTATED"; do
+          "$EPAM_DATA_ENGINEER_MUTATED" "$LINKEDIN_DATA_ENGINEER_EMAIL_MUTATED"; do
           if [[ "$mutation" == "true" ]]; then
             mutated_profiles=$((mutated_profiles + 1))
           fi
@@ -373,6 +385,7 @@ jobs:
         DOU_SUPPORT_REMOTE_0_1_SUCCESS: ${{ steps.crawl-dou-support-remote-0-1.outputs.success }}
         DEFTECH_DATA_ENGINEER_SUCCESS: ${{ steps.crawl-deftech-data-engineer.outputs.success }}
         EPAM_DATA_ENGINEER_SUCCESS: ${{ steps.crawl-epam-data-engineer.outputs.success }}
+        LINKEDIN_DATA_ENGINEER_EMAIL_SUCCESS: ${{ steps.crawl-linkedin-data-engineer-email.outputs.success }}
       run: |
         set -euo pipefail
         failed_profiles=()
@@ -388,7 +401,8 @@ jobs:
           "dou-first-job-remote:$DOU_FIRST_JOB_REMOTE_SUCCESS" \
           "dou-support-remote-0-1:$DOU_SUPPORT_REMOTE_0_1_SUCCESS" \
           "deftech-data-engineer:$DEFTECH_DATA_ENGINEER_SUCCESS" \
-          "epam-data-engineer:$EPAM_DATA_ENGINEER_SUCCESS"; do
+          "epam-data-engineer:$EPAM_DATA_ENGINEER_SUCCESS" \
+          "linkedin-data-engineer-email:$LINKEDIN_DATA_ENGINEER_EMAIL_SUCCESS"; do
           profile="${outcome%%:*}"
           success="${outcome#*:}"
           if [[ "$success" != "true" ]]; then

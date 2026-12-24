@@ -212,3 +212,56 @@ def test_epam_profile_participates_in_shared_state_and_failure_policy():
     assert '"$EPAM_DATA_ENGINEER_MUTATED"' in decision
     enforce = _step_block(workflow, "Fail workflow for unsuccessful scraper profiles")
     assert '"epam-data-engineer:$EPAM_DATA_ENGINEER_SUCCESS"' in enforce
+
+
+def test_linkedin_uses_same_serialized_db_and_existing_outbox_delivery():
+    workflow = _workflow()
+    name = "Run LinkedIn email alerts for Data Engineer"
+    linked = _step_block(workflow, name)
+    assert workflow.index("Restore canonical SQLite state from Cloudflare R2") < workflow.index(name)
+    assert workflow.index("Confirm crawler prerequisites") < workflow.index(name)
+    assert workflow.index(name) < workflow.index("Run Djinni scraper for PYTHON jobs")
+    assert "DB_PATH: ./runtime/vacancies.db" in linked
+    assert '--scheduled --persist --db "$DB_PATH"' in linked
+    assert "steps.crawler-prerequisites.outputs.ready == 'true'" in linked
+    for name in ("LINKEDIN_GMAIL_OAUTH_JSON", "LINKEDIN_GMAIL_EXPECTED_ACCOUNT"):
+        assert f"{name}: "+'${{ secrets.'+name+' }}' in linked
+        assert workflow.count("secrets." + name) == 1
+    assert "TELEGRAM_TOKEN" not in linked and "R2_ACCESS_KEY_ID" not in linked
+    decision = _step_block(workflow, "Decide whether canonical SQLite state may be persisted")
+    failure = _step_block(workflow, "Fail workflow for unsuccessful scraper profiles")
+    assert "LINKEDIN_DATA_ENGINEER_EMAIL_SUCCESS" in decision
+    assert "LINKEDIN_DATA_ENGINEER_EMAIL_MUTATED" in decision
+    assert "steps.crawl-linkedin-data-engineer-email.outputs.success" in failure
+    assert '"linkedin-data-engineer-email:$LINKEDIN_DATA_ENGINEER_EMAIL_SUCCESS"' in failure
+
+
+def test_linkedin_outcome_controls_shared_persistence_and_failure(tmp_path):
+    import os
+    import re
+    import subprocess
+    import textwrap
+    workflow = _workflow()
+    decision = _step_block(workflow, "Decide whether canonical SQLite state may be persisted")
+    failure = _step_block(workflow, "Fail workflow for unsuccessful scraper profiles")
+    def shell(block):
+        return textwrap.dedent(block.split("run: |", 1)[1].lstrip("\n"))
+    output = tmp_path / "github-output"
+    env = os.environ.copy()
+    for key in re.findall(r"^ +([A-Z_0-9]+): ", decision, re.M):
+        env[key] = "false"
+    env.update(RESTORED="true", LINKEDIN_DATA_ENGINEER_EMAIL_SUCCESS="true",
+               LINKEDIN_DATA_ENGINEER_EMAIL_MUTATED="true", GITHUB_OUTPUT=str(output))
+    result = subprocess.run(["bash", "-c", shell(decision)], env=env,
+                            capture_output=True, text=True)
+    assert result.returncode == 0
+    assert "successful_profiles=1" in output.read_text()
+    assert "mutated_profiles=1" in output.read_text() and "upload=true" in output.read_text()
+    for key in re.findall(r"^ +([A-Z_0-9]+): ", failure, re.M):
+        env[key] = "true"
+    env["LINKEDIN_DATA_ENGINEER_EMAIL_SUCCESS"] = "false"
+    result = subprocess.run(["bash", "-c", shell(failure)], env=env,
+                            capture_output=True, text=True)
+    assert result.returncode == 2 and "linkedin-data-engineer-email" in result.stderr
+    env["LINKEDIN_DATA_ENGINEER_EMAIL_SUCCESS"] = "true"
+    assert subprocess.run(["bash", "-c", shell(failure)], env=env).returncode == 0
